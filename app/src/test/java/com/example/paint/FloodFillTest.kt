@@ -57,4 +57,29 @@ class FloodFillTest {
         d.undo(); d.undo(); d.undo()
         assertEquals(0xFF00FF00.toInt(), d.background)
     }
+
+    @Test
+    fun recordedPatchReproducesTheFill() {
+        val n = 40
+        val base = IntArray(n * n) { white }
+        for (i in 5..34) { base[5 * n + i] = black; base[34 * n + i] = black; base[i * n + 5] = black; base[i * n + 34] = black }
+        base[5 * n + 6] = 0xFF808080.toInt()          // an anti-aliased pixel next to the line
+        val direct = base.copyOf()
+        floodFill(direct, n, n, 20, 20, red)
+        val patch = computeFill(base, n, n, 20, 20, red)!!
+        // computeFill leaves the input untouched; applying the patch gives the same picture,
+        // also when applied to just its rectangle.
+        assertEquals(white, base[20 * n + 20])
+        val whole = base.copyOf()
+        patch.applyToImage(whole, n)
+        assertTrue(direct.contentEquals(whole))
+        val rect = IntArray(patch.width * patch.height)
+        for (y in 0 until patch.height) for (x in 0 until patch.width) {
+            rect[y * patch.width + x] = base[(patch.top + y) * n + patch.left + x]
+        }
+        patch.applyToRect(rect)
+        for (y in 0 until patch.height) for (x in 0 until patch.width) {
+            assertEquals(direct[(patch.top + y) * n + patch.left + x], rect[y * patch.width + x])
+        }
+    }
 }

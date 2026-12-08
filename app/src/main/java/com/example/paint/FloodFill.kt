@@ -19,23 +19,79 @@ fun blendOver(dst: Int, src: Int): Int {
 }
 
 /**
- * Flood fill on ARGB [px] (row-major, [w] x [h]). Pixels whose channels are all within
- * [tolerance] of the pixel at ([x],[y]) and connected to it are painted with [color] (blended over
- * what was there). The tolerance swallows the anti-aliased fringe next to strokes.
+ * The result of a flood fill, recorded so it can be re-applied without searching again: the filled
+ * pixels as horizontal runs (blended with [color]) and the repainted edge pixels with their final
+ * values. Bounds are inclusive. Replaying a fill (after undo/redo) only re-applies this, which is
+ * far cheaper than [computeFill] on a full-screen bitmap.
+ */
+class FillPatch(
+    val left: Int, val top: Int, val right: Int, val bottom: Int,
+    val color: Int,
+    /** (y, x, length) triples. */
+    val runs: IntArray,
+    /** (x, y, argb) triples. */
+    val fringe: IntArray,
+) {
+    val width: Int get() = right - left + 1
+    val height: Int get() = bottom - top + 1
+
+    val painted: Int
+        get() {
+            var n = 0
+            for (k in 2 until runs.size step 3) n += runs[k]
+            return n
+        }
+
+    /** Applies the patch to [rect], which holds just this patch's rectangle (row-major, [width] wide). */
+    fun applyToRect(rect: IntArray) = applyWith(rect, width, left, top)
+
+    /** Applies the patch to a whole image [px] of width [w]. */
+    fun applyToImage(px: IntArray, w: Int) = applyWith(px, w, 0, 0)
+
+    private fun applyWith(px: IntArray, stride: Int, ox: Int, oy: Int) {
+        var k = 0
+        while (k < runs.size) {
+            val base = (runs[k] - oy) * stride + (runs[k + 1] - ox)
+            for (i in base until base + runs[k + 2]) px[i] = blendOver(px[i], color)
+            k += 3
+        }
+        k = 0
+        while (k < fringe.size) {
+            px[(fringe[k + 1] - oy) * stride + (fringe[k] - ox)] = fringe[k + 2]
+            k += 3
+        }
+    }
+}
+
+/**
+ * Flood fill on ARGB [px] (row-major, [w] x [h]); see [computeFill]. Returns the number of pixels painted.
+ */
+fun floodFill(
+    px: IntArray, w: Int, h: Int, x: Int, y: Int, color: Int,
+    tolerance: Int = 32, gap: Int = 6, fringe: Boolean = true,
+): Int {
+    val patch = computeFill(px, w, h, x, y, color, tolerance, gap, fringe) ?: return 0
+    patch.applyToImage(px, w)
+    return patch.painted
+}
+
+/**
+ * Works out a flood fill on ARGB [px] (row-major, [w] x [h]) without changing it. Pixels whose
+ * channels are all within [tolerance] of the pixel at ([x],[y]) and connected to it get [color]
+ * (blended over what was there). The tolerance swallows the anti-aliased fringe next to strokes.
  *
  * Gaps of up to about 2*[gap] pixels in an outline don't let the color escape: the region is found
  * with every wall thickened by [gap] pixels and then grown back by [gap] pixels through matching
  * pixels, so it still reaches the walls. When the tapped pixel is too close to a wall for that
  * (or the area is too narrow), the plain fill is used.
  * The light anti-aliased pixels along the edge of a stroke are blended with the fill
- * (see [fixFringe]) so no light halo is left between the fill and the line.
- * Returns the number of pixels painted.
+ * (see [fringePixels]) so no light halo is left between the fill and the line.
  */
-fun floodFill(
+fun computeFill(
     px: IntArray, w: Int, h: Int, x: Int, y: Int, color: Int,
     tolerance: Int = 32, gap: Int = 6, fringe: Boolean = true,
-): Int {
-    if (x !in 0 until w || y !in 0 until h) return 0
+): FillPatch? {
+    if (x !in 0 until w || y !in 0 until h) return null
     val n = w * h
     val target = px[y * w + x]
     val match = BooleanArray(n)
@@ -57,19 +113,39 @@ fun floodFill(
             grow = gap
         }
     }
-    val region = scanlineRegion(open, w, h, seed)
-    repeat(grow) { growRegion(region, match, w, h) }
+    // box = bounding box of the region (minX, minY, maxX, maxY); the later passes only look there.
+    val box = IntArray(4)
+    val region = scanlineRegion(open, w, h, seed, box)
+    repeat(grow) { growRegion(region, match, w, h, box) }
 
-    val orig = if (fringe) px.copyOf() else px
-    var painted = 0
-    for (i in 0 until n) {
-        if (region[i]) {
-            px[i] = blendOver(px[i], color)
-            painted++
+    val runs = IntList()
+    for (yy in box[1]..box[3]) {
+        var xx = box[0]
+        while (xx <= box[2]) {
+            if (region[yy * w + xx]) {
+                val start = xx
+                while (xx <= box[2] && region[yy * w + xx]) xx++
+                runs.add(yy); runs.add(start); runs.add(xx - start)
+            } else xx++
         }
     }
-    if (fringe) fixFringe(px, orig, region, match, w, h, target, color)
-    return painted
+    val bounds = box.copyOf()
+    val edge = if (fringe) fringePixels(px, region, match, w, h, target, color, box, bounds) else IntList()
+    return FillPatch(bounds[0], bounds[1], bounds[2], bounds[3], color, runs.toArray(), edge.toArray())
+}
+
+/** Minimal growable int list (avoids boxing millions of Integers). */
+private class IntList {
+    private var data = IntArray(64)
+    var size = 0
+        private set
+
+    fun add(v: Int) {
+        if (size == data.size) data = data.copyOf(size * 2)
+        data[size++] = v
+    }
+
+    fun toArray(): IntArray = data.copyOf(size)
 }
 
 /** For each pixel: true when a non-matching (wall) pixel lies within [r] pixels (square neighbourhood). */
@@ -92,9 +168,10 @@ private fun thickenWalls(match: BooleanArray, w: Int, h: Int, r: Int): BooleanAr
     return out
 }
 
-/** Scanline fill over the passable pixels connected to [seed]; returns the visited mask. */
-private fun scanlineRegion(open: BooleanArray, w: Int, h: Int, seed: Int): BooleanArray {
+/** Scanline fill over the passable pixels connected to [seed]; returns the visited mask and sets [box]. */
+private fun scanlineRegion(open: BooleanArray, w: Int, h: Int, seed: Int, box: IntArray): BooleanArray {
     val visited = BooleanArray(w * h)
+    box[0] = seed % w; box[1] = seed / w; box[2] = box[0]; box[3] = box[1]
     var stack = IntArray(1024)
     var top = 0
     fun push(v: Int) {
@@ -111,6 +188,10 @@ private fun scanlineRegion(open: BooleanArray, w: Int, h: Int, seed: Int): Boole
         while (lx > 0 && !visited[cy * w + lx - 1] && open[cy * w + lx - 1]) lx--
         while (rx < w - 1 && !visited[cy * w + rx + 1] && open[cy * w + rx + 1]) rx++
         for (i in lx..rx) visited[cy * w + i] = true
+        if (lx < box[0]) box[0] = lx
+        if (rx > box[2]) box[2] = rx
+        if (cy < box[1]) box[1] = cy
+        if (cy > box[3]) box[3] = cy
         for (ny in intArrayOf(cy - 1, cy + 1)) {
             if (ny < 0 || ny >= h) continue
             var i = lx
@@ -126,11 +207,16 @@ private fun scanlineRegion(open: BooleanArray, w: Int, h: Int, seed: Int): Boole
     return visited
 }
 
-/** Grows [region] by one pixel (8-neighbourhood) through [allowed] pixels. */
-private fun growRegion(region: BooleanArray, allowed: BooleanArray, w: Int, h: Int) {
-    val add = ArrayList<Int>()
-    for (y in 0 until h) {
-        for (x in 0 until w) {
+/** Grows [region] by one pixel (8-neighbourhood) through [allowed] pixels, looking only around [box] (updated). */
+private fun growRegion(region: BooleanArray, allowed: BooleanArray, w: Int, h: Int, box: IntArray) {
+    val x0 = maxOf(0, box[0] - 1)
+    val y0 = maxOf(0, box[1] - 1)
+    val x1 = minOf(w - 1, box[2] + 1)
+    val y1 = minOf(h - 1, box[3] + 1)
+    var add = IntArray(256)
+    var count = 0
+    for (y in y0..y1) {
+        for (x in x0..x1) {
             val i = y * w + x
             if (region[i] || !allowed[i]) continue
             var near = false
@@ -143,10 +229,22 @@ private fun growRegion(region: BooleanArray, allowed: BooleanArray, w: Int, h: I
                     if (region[ny * w + nx]) { near = true; break@loop }
                 }
             }
-            if (near) add.add(i)
+            if (near) {
+                if (count == add.size) add = add.copyOf(add.size * 2)
+                add[count++] = i
+            }
         }
     }
-    for (i in add) region[i] = true
+    for (k in 0 until count) {
+        val i = add[k]
+        region[i] = true
+        val x = i % w
+        val y = i / w
+        if (x < box[0]) box[0] = x
+        if (x > box[2]) box[2] = x
+        if (y < box[1]) box[1] = y
+        if (y > box[3]) box[3] = y
+    }
 }
 
 private fun colorDistance(a: Int, b: Int): Int =
@@ -158,34 +256,41 @@ private fun colorDistance(a: Int, b: Int): Int =
  * The anti-aliased edge of a stroke is a blend between the background and the stroke color, so those
  * pixels are not "the same color" as the area and are skipped by the fill, leaving a light halo.
  * For the pixels up to 2 steps outside [region], estimate how much of the stroke color each one
- * contains (against the most different pixel within 3 pixels, taken as the stroke) and repaint it as
- * the same mix of fill color and stroke color. Pixels that are the stroke itself (thin lines
- * included) are left alone.
+ * contains (against the most different pixel within 3 pixels, taken as the stroke) and work out the
+ * same mix of fill color and stroke color. Pixels that are the stroke itself (thin lines included)
+ * are left alone. Returns (x, y, argb) triples and widens [bounds] to include them.
  */
-private fun fixFringe(
-    px: IntArray, orig: IntArray, region: BooleanArray, match: BooleanArray,
-    w: Int, h: Int, target: Int, color: Int,
-) {
+private fun fringePixels(
+    px: IntArray, region: BooleanArray, match: BooleanArray,
+    w: Int, h: Int, target: Int, color: Int, regionBox: IntArray, bounds: IntArray,
+): IntList {
+    val out = IntList()
     val ring = region.copyOf()
+    val box = regionBox.copyOf()
     val walls = BooleanArray(w * h) { !match[it] }
-    repeat(2) { growRegion(ring, walls, w, h) }
+    repeat(2) { growRegion(ring, walls, w, h, box) }
     val fill = blendOver(target, color)
-    for (y in 0 until h) {
-        for (x in 0 until w) {
+    for (y in box[1]..box[3]) {
+        for (x in box[0]..box[2]) {
             val i = y * w + x
             if (!ring[i] || region[i]) continue
-            var wall = orig[i]
+            var wall = px[i]
             var dWall = colorDistance(wall, target)
             for (ny in maxOf(0, y - 3)..minOf(h - 1, y + 3)) {
                 for (nx in maxOf(0, x - 3)..minOf(w - 1, x + 3)) {
-                    val d = colorDistance(orig[ny * w + nx], target)
-                    if (d > dWall) { dWall = d; wall = orig[ny * w + nx] }
+                    val d = colorDistance(px[ny * w + nx], target)
+                    if (d > dWall) { dWall = d; wall = px[ny * w + nx] }
                 }
             }
             if (dWall == 0) continue
-            val coverage = colorDistance(orig[i], target).toFloat() / dWall
+            val coverage = colorDistance(px[i], target).toFloat() / dWall
             if (coverage >= 0.92f) continue
-            px[i] = lerpColor(fill, wall, coverage)
+            out.add(x); out.add(y); out.add(lerpColor(fill, wall, coverage))
+            if (x < bounds[0]) bounds[0] = x
+            if (x > bounds[2]) bounds[2] = x
+            if (y < bounds[1]) bounds[1] = y
+            if (y > bounds[3]) bounds[3] = y
         }
     }
+    return out
 }

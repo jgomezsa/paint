@@ -41,6 +41,9 @@ class Drawing {
     private var shape = false
 
     val actions: List<Action> get() = done
+
+    /** Actions that redo would bring back, most recent undo last. */
+    val redoActions: List<Action> get() = undone
     val strokes: List<Stroke> get() = done.filterIsInstance<Stroke>()
     val currentPoints: List<Point> get() = current ?: emptyList()
     val currentStrokeColor: Int get() = currentColor
