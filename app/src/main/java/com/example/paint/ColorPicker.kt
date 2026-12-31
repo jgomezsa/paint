@@ -50,6 +50,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.atan2
@@ -96,6 +97,13 @@ fun ColorPickerSheet(
                 ColorBadge(Color(current))
                 Column(Modifier.weight(1f).padding(start = 12.dp)) {
                     Text("Seleccione el color", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Ink)
+                    val named = remember(rgb) { colorName(rgb) }
+                    // Exact match shows the name; otherwise "≈" + the closest named colour.
+                    Text(
+                        (if (named.exact) "" else "≈ ") + named.name,
+                        fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Ink,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
                     Text(
                         "${hexString(rgb)} · Opacidad ${(alpha * 100).roundToInt()} %",
                         fontSize = 14.sp, color = Muted,
