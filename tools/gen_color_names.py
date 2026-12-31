@@ -51,7 +51,7 @@ def parse(src):
         m = re.match(r"\*\s*(.*?)\s*<span[^>]*background-color:\s*#([0-9A-Fa-f]{6})", line)
         if m: out.append((clean(m.group(1)), m.group(2).upper(), "alfa"))
     for m in re.finditer(r"\{\{Muestra color\|#([0-9A-Fa-f]{6})\s*\|'''(RAL \d{4})'''<br\s*/>(.*?)<br", read("ral.txt")):
-        out.append((f"{clean(m.group(3))} ({m.group(2)})", m.group(1).upper(), "ral"))
+        out.append((clean(m.group(3)), m.group(1).upper(), "ral"))   # RAL code not shown
 
     seen = set(); uniq = []
     for n, h, s in out:
@@ -99,11 +99,9 @@ def generate(d, out_path):
         for en, es in EN.items():
             if name.startswith(en + " ") or name == en:
                 name = es + name[len(en):]
-        ral = re.search(r"\(RAL \d{4}\)$", name)
         first, had_alt = split_top(name)
         if had_alt:
             name = re.sub(r"\s*\(.*$", "", first)          # first alternative, without notes
-            if ral: name += " " + ral.group(0)
         name = re.sub(r"\s*\(web\)", "", name)
         name = re.sub(r"\s+", " ", name).strip()
         name = EXACT.get(name, name)
@@ -136,7 +134,7 @@ HEADER = '''package com.example.paint
  * (the nearest one by perceptual distance, see [colorName]).
  *
  * Source: Spanish Wikipedia — "Anexo:Colores", "Anexo:Colores por orden alfabético" and "RAL"
- * (RAL Classic names), https://es.wikipedia.org, licensed CC BY-SA 4.0. Names were cleaned up
+ * (RAL Classic names, without their codes), https://es.wikipedia.org, licensed CC BY-SA 4.0. Names were cleaned up
  * (references removed; for entries with several names only the first is kept; English names
  * translated). One name per hex value.
  */

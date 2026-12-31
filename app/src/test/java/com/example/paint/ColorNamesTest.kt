@@ -11,7 +11,7 @@ class ColorNamesTest {
         val n = colorName(0xFF000000.toInt())
         assertTrue(n.exact)
         assertTrue(n.name.startsWith("Negro"))
-        assertEquals(ColorName("Amarillo Nápoles", true), colorName(0xFFECCD6A.toInt()))
+        assertEquals(ColorName("Amarillo Nápoles", 0xFFECCD6A.toInt(), true), colorName(0xFFECCD6A.toInt()))
     }
 
     @Test
@@ -20,6 +20,24 @@ class ColorNamesTest {
         val n = colorName(0xFFECCD6B.toInt())
         assertFalse(n.exact)
         assertEquals("Amarillo Nápoles", n.name)
+        // The exact named colour, to jump to it from the picker.
+        assertEquals(0xFFECCD6A.toInt(), n.rgb)
+    }
+
+    @Test
+    fun jumpingToTheNamedColourMakesItExact() {
+        // The picker keeps colours as HSV; every named colour must survive the round trip.
+        for ((rgb, name) in COLOR_NAMES) {
+            val hsv = rgbToHsv(rgb)
+            val back = hsvToRgb(hsv.h, hsv.s, hsv.v)
+            assertEquals(name, rgb, back)
+            assertTrue(name, colorName(back).exact)
+        }
+    }
+
+    @Test
+    fun namesDoNotShowRalCodes() {
+        assertTrue(COLOR_NAMES.none { it.second.contains(Regex("RAL \\d{4}")) })
     }
 
     @Test

@@ -34,8 +34,11 @@ fun deltaE2(p: Lab, q: Lab): Double {
     return dl * dl + da * da + db * db
 }
 
-/** The Spanish name of a colour and whether it is that exact colour or just the closest named one. */
-data class ColorName(val name: String, val exact: Boolean)
+/**
+ * The Spanish name of a colour: [rgb] is the named colour itself (0xFFRRGGBB) and [exact] tells whether
+ * the colour asked about is exactly that one or only the closest named colour.
+ */
+data class ColorName(val name: String, val rgb: Int, val exact: Boolean)
 
 private val namedLab: List<Triple<Int, String, Lab>> by lazy {
     COLOR_NAMES.map { (rgb, name) -> Triple(rgb and 0xFFFFFF, name, rgbToLab(rgb)) }
@@ -48,9 +51,11 @@ fun colorName(argb: Int): ColorName {
     var best = namedLab[0]
     var bestD = Double.MAX_VALUE
     for (entry in namedLab) {
-        if (entry.first == rgb) return ColorName(entry.second, exact = true)
+        if (entry.first == rgb) return ColorName(entry.second, entry.first or OPAQUE, exact = true)
         val d = deltaE2(lab, entry.third)
         if (d < bestD) { bestD = d; best = entry }
     }
-    return ColorName(best.second, exact = false)
+    return ColorName(best.second, best.first or OPAQUE, exact = false)
 }
+
+private const val OPAQUE = 0xFF shl 24

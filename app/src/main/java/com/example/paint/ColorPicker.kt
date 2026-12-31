@@ -49,6 +49,8 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -98,12 +100,33 @@ fun ColorPickerSheet(
                 Column(Modifier.weight(1f).padding(start = 12.dp)) {
                     Text("Seleccione el color", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Ink)
                     val named = remember(rgb) { colorName(rgb) }
-                    // Exact match shows the name; otherwise "≈" + the closest named colour.
-                    Text(
-                        (if (named.exact) "" else "≈ ") + named.name,
-                        fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Ink,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    )
+                    if (named.exact) {
+                        Text(
+                            named.name, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Ink,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        )
+                    } else {
+                        // Only close to a named colour: tapping the name jumps to that exact colour
+                        // (keeping the opacity). The small swatch shows what it would become.
+                        Row(
+                            Modifier.clip(RoundedCornerShape(8.dp))
+                                .clickable { update(h = rgbToHsv(named.rgb)) }
+                                .semantics { contentDescription = "Usar el color exacto ${named.name}" }
+                                .padding(vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("≈ ", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Muted)
+                            Box(
+                                Modifier.size(14.dp).clip(CircleShape).background(Color(named.rgb))
+                                    .border(1.dp, Color(0x33000000), CircleShape),
+                            )
+                            Text(
+                                " ${named.name}", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Blue,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
+                            )
+                            Text(" ›", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Blue)
+                        }
+                    }
                     Text(
                         "${hexString(rgb)} · Opacidad ${(alpha * 100).roundToInt()} %",
                         fontSize = 14.sp, color = Muted,
@@ -113,19 +136,24 @@ fun ColorPickerSheet(
             }
 
             Spacer(Modifier.height(16.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                ColorWheel(hsv, { update(h = if (hsv.v == 0f) it.copy(v = 1f) else it) }, Modifier.weight(1f))
-                Column(Modifier.weight(1f).padding(start = 20.dp)) {
-                    SliderLabel("Brillo", hsv.v)
-                    GradientSlider(hsv.v, { update(h = hsv.copy(v = it)) }) { w, _ ->
-                        drawRect(Brush.horizontalGradient(listOf(Color.Black, Color(hsvToRgb(hsv.h, hsv.s, 1f)))))
-                    }
-                    Spacer(Modifier.height(16.dp))
-                    SliderLabel("Opacidad", alpha)
-                    GradientSlider(alpha, { update(a = it) }) { w, h ->
-                        drawChecker(w, h)
-                        drawRect(Brush.horizontalGradient(listOf(Color(rgb).copy(alpha = 0f), Color(rgb))))
-                    }
+            // Big wheel on its own (80 % of the width), sliders below it at full width.
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                ColorWheel(
+                    hsv, { update(h = if (hsv.v == 0f) it.copy(v = 1f) else it) },
+                    Modifier.fillMaxWidth(0.8f),
+                )
+            }
+            Spacer(Modifier.height(16.dp))
+            Column(Modifier.fillMaxWidth()) {
+                SliderLabel("Brillo", hsv.v)
+                GradientSlider(hsv.v, { update(h = hsv.copy(v = it)) }) { w, _ ->
+                    drawRect(Brush.horizontalGradient(listOf(Color.Black, Color(hsvToRgb(hsv.h, hsv.s, 1f)))))
+                }
+                Spacer(Modifier.height(12.dp))
+                SliderLabel("Opacidad", alpha)
+                GradientSlider(alpha, { update(a = it) }) { w, h ->
+                    drawChecker(w, h)
+                    drawRect(Brush.horizontalGradient(listOf(Color(rgb).copy(alpha = 0f), Color(rgb))))
                 }
             }
 
