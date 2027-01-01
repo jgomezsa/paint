@@ -21,8 +21,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -32,6 +30,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.geometry.Size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.size
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -42,6 +47,17 @@ import kotlin.math.roundToInt
 
 private val Panel = Color(0xFFF7F8F9)
 private val Outline = Color(0xFFD9DEE2)
+
+@Composable
+private fun StepButton(label: String, description: String, onClick: () -> Unit) {
+    Box(
+        Modifier.padding(horizontal = 4.dp).size(36.dp).clip(CircleShape)
+            .background(Color(0xFFE8EBEE))
+            .clickable(onClick = onClick)
+            .semantics { contentDescription = description },
+        contentAlignment = Alignment.Center,
+    ) { Text(label, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Ink) }
+}
 
 /** Bottom sheet to pick brush width and style. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -80,18 +96,23 @@ fun BrushSheet(
                 drawBrushStroke(demoWave(size.width, size.height), color, min(width, size.height * 0.7f), style)
             }
 
+            // Big round-thumb slider (tap anywhere or drag) plus − / + buttons, so the size can
+            // always be changed, also from the minimum where a thin thumb is hard to grab.
             Row(Modifier.padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("Tamaño", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = Muted)
-                Slider(
-                    value = width,
-                    onValueChange = onWidth,
-                    valueRange = 1f..100f,
-                    modifier = Modifier.weight(1f).padding(horizontal = 12.dp),
-                    colors = SliderDefaults.colors(
-                        thumbColor = Blue, activeTrackColor = Blue, inactiveTrackColor = Color(0xFFE8EBEE),
-                    ),
+                StepButton("−", "Reducir tamaño") { onWidth(stepBrushSize(width, -1)) }
+                GradientSlider(
+                    brushSizeFraction(width), { onWidth(brushSizeFromFraction(it)) },
+                    Modifier.weight(1f),
+                ) { w, h ->
+                    drawRect(Color(0xFFE8EBEE))
+                    drawRect(Blue, size = Size(h / 2 + brushSizeFraction(width) * (w - h), h))
+                }
+                StepButton("+", "Aumentar tamaño") { onWidth(stepBrushSize(width, +1)) }
+                Text(
+                    "${width.roundToInt()} px", fontSize = 16.sp, color = Ink,
+                    modifier = Modifier.width(56.dp), textAlign = TextAlign.End,
                 )
-                Text("${width.roundToInt()} px", fontSize = 16.sp, color = Ink)
             }
 
             Row(

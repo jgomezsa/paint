@@ -271,17 +271,20 @@ private fun ColorWheel(hsv: Hsv, onChange: (Hsv) -> Unit, modifier: Modifier = M
 }
 
 @Composable
-private fun GradientSlider(
+internal fun GradientSlider(
     value: Float,
     onChange: (Float) -> Unit,
+    modifier: Modifier = Modifier,
     track: DrawScope.(w: Float, h: Float) -> Unit,
 ) {
+    // The gesture handler is installed once; always call the latest onChange.
+    val latestOnChange by rememberUpdatedState(onChange)
     Canvas(
-        Modifier.fillMaxWidth().height(36.dp).pointerInput(Unit) {
+        modifier.fillMaxWidth().height(36.dp).pointerInput(Unit) {
             awaitEachGesture {
                 val down = awaitFirstDown()
                 val r = size.height / 2f
-                fun upd(x: Float) = onChange(((x - r) / (size.width - 2 * r)).coerceIn(0f, 1f))
+                fun upd(x: Float) = latestOnChange(((x - r) / (size.width - 2 * r)).coerceIn(0f, 1f))
                 upd(down.position.x)
                 down.consume()
                 drag(down.id) { upd(it.position.x); it.consume() }
