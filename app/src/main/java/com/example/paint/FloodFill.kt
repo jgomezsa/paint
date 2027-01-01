@@ -106,8 +106,9 @@ fun computeFill(
     val seed = y * w + x
     var open = match
     var grow = 0
+    var thick: BooleanArray? = null
     if (gap > 0) {
-        val thick = thickenWalls(match, w, h, gap)
+        thick = thickenWalls(match, w, h, gap)
         if (!thick[seed]) {
             open = BooleanArray(n) { match[it] && !thick[it] }
             grow = gap
@@ -117,6 +118,9 @@ fun computeFill(
     val box = IntArray(4)
     val region = scanlineRegion(open, w, h, seed, box)
     repeat(grow) { growRegion(region, match, w, h, box) }
+    // Thickening the walls also cuts off the tips of corners (tilted squares, sharp triangle tips).
+    // Give back every narrow dead end next to the region; real gaps lead on to a big area and stay out.
+    if (grow > 0) addDeadEnds(region, match, thick!!, w, h, box, DEAD_END_MAX)
 
     val runs = IntList()
     for (yy in box[1]..box[3]) {
@@ -293,4 +297,99 @@ private fun fringePixels(
         }
     }
     return out
+}
+
+/** How far (in pixels) a corner tip may reach beyond the gap-safe region and still be filled. */
+private const val DEAD_END_MAX = 40
+
+/**
+ * Adds to [region] the parts of the area that the gap closing cut off but that are dead ends, like the
+ * tip of a corner. Starting from the region, a breadth-first search walks the matching pixels outside
+ * it for up to [maxDist] steps. Each connected piece it finds is added only if
+ *  - the search never reached the limit inside it (a corner tip ends soon), and
+ *  - every pixel of it is close to a wall ([nearWall]): a corner tip is narrow everywhere, while the
+ *    way through a real gap opens into an area away from the walls.
+ * So corners get filled and the fill still does not leak through gaps. Updates [box].
+ */
+private fun addDeadEnds(
+    region: BooleanArray, match: BooleanArray, nearWall: BooleanArray,
+    w: Int, h: Int, box: IntArray, maxDist: Int,
+) {
+    val n = w * h
+    val reached = BooleanArray(n)
+    val far = BooleanArray(n)
+    var queue = IntArray(1024)
+    var dist = IntArray(1024)
+    var tail = 0
+    fun enqueue(i: Int, d: Int) {
+        if (tail == queue.size) { queue = queue.copyOf(tail * 2); dist = dist.copyOf(tail * 2) }
+        queue[tail] = i; dist[tail] = d; tail++
+        reached[i] = true
+    }
+    fun candidate(i: Int) = match[i] && !region[i] && !reached[i]
+
+    // Seeds: candidates touching the region (8-neighbourhood).
+    for (y in maxOf(0, box[1] - 1)..minOf(h - 1, box[3] + 1)) {
+        for (x in maxOf(0, box[0] - 1)..minOf(w - 1, box[2] + 1)) {
+            val i = y * w + x
+            if (!candidate(i)) continue
+            var touches = false
+            loop@ for (dy in -1..1) for (dx in -1..1) {
+                val nx = x + dx; val ny = y + dy
+                if (nx in 0 until w && ny in 0 until h && region[ny * w + nx]) { touches = true; break@loop }
+            }
+            if (touches) enqueue(i, 1)
+        }
+    }
+    // Capped breadth-first search; pixels at the cap mark their piece as "leads on".
+    var head = 0
+    while (head < tail) {
+        val i = queue[head]; val d = dist[head]; head++
+        if (d > maxDist) { far[i] = true; continue }
+        val x = i % w; val y = i / w
+        for (dy in -1..1) for (dx in -1..1) {
+            val nx = x + dx; val ny = y + dy
+            if (nx !in 0 until w || ny !in 0 until h) continue
+            val k = ny * w + nx
+            if (candidate(k)) enqueue(k, d + 1)
+        }
+    }
+    // Group the reached pixels into connected pieces; keep the pieces without any capped pixel.
+    val done = BooleanArray(n)
+    var piece = IntArray(256)
+    for (q in 0 until tail) {
+        val start = queue[q]
+        if (done[start]) continue
+        var count = 0
+        var leadsOn = false
+        done[start] = true
+        if (count == piece.size) piece = piece.copyOf(count * 2)
+        piece[count++] = start
+        var p = 0
+        while (p < count) {
+            val i = piece[p++]
+            if (far[i] || !nearWall[i]) leadsOn = true
+            val x = i % w; val y = i / w
+            for (dy in -1..1) for (dx in -1..1) {
+                val nx = x + dx; val ny = y + dy
+                if (nx !in 0 until w || ny !in 0 until h) continue
+                val k = ny * w + nx
+                if (reached[k] && !done[k]) {
+                    done[k] = true
+                    if (count == piece.size) piece = piece.copyOf(count * 2)
+                    piece[count++] = k
+                }
+            }
+        }
+        if (leadsOn) continue
+        for (c in 0 until count) {
+            val i = piece[c]
+            region[i] = true
+            val x = i % w; val y = i / w
+            if (x < box[0]) box[0] = x
+            if (x > box[2]) box[2] = x
+            if (y < box[1]) box[1] = y
+            if (y > box[3]) box[3] = y
+        }
+    }
 }

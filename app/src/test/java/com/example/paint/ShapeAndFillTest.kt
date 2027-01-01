@@ -36,20 +36,21 @@ class ShapeAndFillTest {
 
     @Test
     fun fillDoesNotEscapeThroughSmallGap() {
-        val n = 30
+        // 1px square outline from (20,20) to (39,39) with a 2px gap in the top edge, and a 20 px
+        // margin around it (outside a drawn shape there is normally plenty of open canvas).
+        val n = 60
         val px = IntArray(n * n) { white }
-        // 1px square outline from (5,5) to (24,24) with a 2px gap in the top edge.
-        for (i in 5..24) {
-            px[5 * n + i] = black; px[24 * n + i] = black
-            px[i * n + 5] = black; px[i * n + 24] = black
+        for (i in 20..39) {
+            px[20 * n + i] = black; px[39 * n + i] = black
+            px[i * n + 20] = black; px[i * n + 39] = black
         }
-        px[5 * n + 14] = white; px[5 * n + 15] = white
-        floodFill(px, n, n, 15, 15, red)
-        assertEquals(white, px[0])            // outside stays untouched
-        assertEquals(white, px[2 * n + 14])   // nothing leaked through the gap
-        assertEquals(red, px[15 * n + 15])    // inside is painted
-        assertEquals(red, px[6 * n + 6])      // right up to the walls, corners included
-        assertEquals(black, px[5 * n + 5])    // walls untouched
+        px[20 * n + 29] = white; px[20 * n + 30] = white
+        floodFill(px, n, n, 30, 30, red)
+        assertEquals(white, px[0])             // outside stays untouched
+        assertEquals(white, px[17 * n + 29])   // nothing leaked through the gap
+        assertEquals(red, px[30 * n + 30])     // inside is painted
+        assertEquals(red, px[21 * n + 21])     // right up to the walls, corners included
+        assertEquals(black, px[20 * n + 20])   // walls untouched
     }
 
     @Test
